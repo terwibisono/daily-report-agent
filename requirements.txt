@@ -1,0 +1,13 @@
+# Daily Report Agent dependencies
+# Python 3.10+
+telethon>=1.34.0
+openpyxl>=3.1.0
+Pillow>=10.0.0
+PyMuPDF>=1.28.0
+PyYAML>=6.0
+
+# Windows-only (Excel automation). Not available on Linux/macOS:
+#   - xlwings  (requires MS Excel)
+#   - pywin32  (Windows clipboard/COM)
+xlwings>=0.30.0 ; sys_platform == "win32"
+pywin32>=306 ; sys_platform == "win32"

@@ -1,0 +1,49 @@
+# ============================================================
+#  Daily Report Agent — example configuration
+#  Copy to config.yaml and fill in your own values.
+#  This file is a TEMPLATE: values here are examples, not real.
+# ============================================================
+
+project:
+  root: "."                      # project root (or absolute path)
+
+telegram:
+  session_name: "my_session"     # Telethon session file name (no extension)
+  # The Telegram group/channel (forum) that contains the report files.
+  # IMPORTANT: topics keyed by `id` — copy the real topic IDs from the app.
+  channel: "Your Telegram Group"
+  topics:
+    - { id: 1000000000, label: "Regional" }   # regional daily files
+    - { id: 1000000001, label: "National" }   # national daily files
+  # Where the final report goes (a group name or @username or numeric id).
+  #   "Your Telegram Group"  → a group you can post to
+  #   -1001234567890          → explicit chat id
+  send_to: "Your Telegram Group"
+
+  # Filename classification rules (see ingest.py).
+  filename:
+    daily: "daily"            # files that start with this are "daily" kind
+    summary: "summary"        # files that start with this are "summary" kind
+    # map a substring in the filename -> region label
+    regions:
+      south: "South"
+      north: "North"
+
+report:
+  script: "path/to/your_script.py"     # your existing processing script
+  workdir: "."                          # working dir it expects
+  report_xlsx: "path/to/report.xlsx"    # output workbook your script writes
+  run_excel: true
+
+paths:
+  incoming: "incoming"
+  out: "out"
+  logs: "logs"
+  state: "state.json"
+
+send:
+  # Opening greeting line (date is appended automatically).
+  greeting: "Good morning, here is today's Sales Performance (H-1)"
+  include_xlsx: true
+  include_tables: true
+  include_caption: true
