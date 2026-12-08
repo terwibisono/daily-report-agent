@@ -39,7 +39,7 @@ def get_api_credentials():
 def main():
     api_id, api_hash = get_api_credentials()
     phone = ENV.get("TELEGRAM_PHONE") or os.environ.get("TELEGRAM_PHONE", "")
-    session = ENV.get("TELEGRAM_SESSION") or "telegram_session"
+    session = ENV.get("TELEGRAM_SESSION") or "hesti_report"
 
     from telethon import TelegramClient
     client = TelegramClient(str(ROOT / session), int(api_id), api_hash)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Daily Report Agent — render each sheet of the workbook to PNG using
+Daily Report Agent — render each sheet of Daily Report A1.xlsx to PNG using
 EXCEL NATIVE formatting.
 
 Method: use xlwings to export each sheet as PDF via Excel's native
@@ -11,7 +11,7 @@ the PDF page(s) to PNG with PyMuPDF (fitz). No window/focus/clipboard hacks.
 Dependencies: xlwings + MS Excel, PyMuPDF.
 
 Usage:
-  python render_tables.py "path/to/report.xlsx" out --sheets A1,SBU,SBT,SBS
+  python render_tables.py "path/to/Daily Report A1.xlsx" out --sheets A1,SBU,SBT,SBS
 Prints generated PNG paths to stdout (one per line).
 """
 import argparse, sys, tempfile

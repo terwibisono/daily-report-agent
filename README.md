@@ -1,177 +1,178 @@
-# 🤖 AI Daily Report Agent
+# AI Daily Report Agent
 
-Automates the monotonous daily reporting loop: **watch a Telegram forum → download new
-data files → update an Excel report with your own script → post a formatted summary back
-to Telegram** — every day, on a schedule.
+An automated **Telegram → Excel → Caption → Telegram** pipeline that fetches daily sales
+files from a Telegram forum, updates an existing Excel report with the user's own
+processing script, renders the result as native Excel table images, and posts an
+AI–formatted daily summary back to a Telegram group — entirely on a schedule.
 
-> This repository is a **template / reference implementation**. All company-specific
-> values (group names, topic IDs, file names, region keys, paths, sample outputs) are
-> placeholders. Copy `config.example.yaml` → `config.yaml` and fill in your own.
-
----
-
-## ✨ What it does
-
-Given a **Telegram forum** where data files are posted daily, the agent:
-
-1. 📥 **Downloads** the newest files from configured forum **topics** (using your own
-   Telethon session — no API server needed).
-2. 📊 **Runs your existing Excel-processing script** in a non-interactive `--auto` mode
-   (wraps it; never rewrites your logic) to update a master workbook.
-3. 🔢 **Extracts** the exact numbers you want to show into a structured `summary.json` so
-   the AI caption can never invent figures.
-4. 🖼 **Renders** each sheet's table as an image **using Excel itself** (via xlwings →
-   PDF → PNG), preserving the real colors/borders/fonts.
-5. 💬 **Posts** the formatted caption + the table images back to any Telegram group,
-   on a schedule.
+Built as the first portfolio project around a real, working production workflow.
 
 ---
 
-## 🧱 Architecture
+## 🧩 Problem it solves
+
+Every morning a sales analyst does the same manual routine:
+
+1. Download daily + summary `.xlsx` files posted in a Telegram forum (from multiple topics).
+2. Feed them into an Excel macro/script that updates a master report workbook
+   (`Daily Report A1.xlsx`).
+3. Manually read the key cells and type a formatted "sales performance H-1" caption.
+4. Copy the relevant sheet ranges as images and post them, each with its caption,
+   to a Telegram group.
+
+This agent automates **all four steps** so the analyst just reviews the result.
+
+---
+
+## ⚙️ How it works (pipeline)
 
 ```
- ┌───────────────────────┐        ┌──────────────────────────────────────────────┐
- │   Telegram (your acct)│        │  This project (runs on your PC / CI)          │
- │  ┌─────────────────┐  │        │                                                │
- │  │  Forum topics   │  │        │  ┌────────────┐   ┌────────────────────────┐  │
- │  │  - Regional     │──┼────────┼─▶│ ingest.py  │   │  your_script.py       │  │
- │  │  - National     │  │        │  └─────┬──────┘   │  (YOUR code, untouched)│  │
- │  └─────────────────┘  │        │        │          └────────────┬───────────┘  │
- │                        │        │        ▼                       │              │
- │  ┌─────────────────┐  │        │  ┌─────────────┐               ▼              │
- │  │  Report group   │◀─┼────────┼──│ send_group  │      ┌────────────────┐       │
- │  │  (output)       │  │        │  └──────▲──────┘      │  report.xlsx   │       │
- │  └─────────────────┘  │        │         │             └───────┬────────┘       │
- └───────────────────────┘        │  ┌──────┴───────┐             │                 │
-                                   │  │  caption.py  │◀────────────┘                 │
-                                   │  └──────┬───────┘                               │
-                                   │          ▼                                      │
-                                   │  ┌───────────────┐   ┌──────────────────────┐   │
-                                   │  │  extract_sum- │   │  render_tables.py    │   │
-                                   │  │  mary.py      │   │  (Excel -> PDF->PNG)  │   │
-                                   │  └───────────────┘   └──────────────────────┘   │
-                                   └──────────────────────────────────────────────────┘
+ Telegram forum                     Local machine (Windows + Office)
+┌──────────────────────┐   ┌──────────────────────────────────────────────┐
+│ Hesti Scheduler      │   │ daily-report-agent/                           │
+│ Reporting            │   │                                                │
+│  ├ Area 1 (regional) │──▶│ 1. ingest.py        download newest files     │
+│  └ IH Daily (nat.)   │   │ 2. run_report.py    call daily.py (Excel)     │
+└──────────────────────┘   │        └─► Daily Report A1.xlsx (updated)     │
+                           │ 3. extract_summary.py  read numbers → json    │
+                           │ 4. caption.py         build 4 caption blocks  │
+                           │ 5. render_tables.py   export sheet ranges PNG │
+                           │ 6. send_group.py      post to target group    │
+                           │        └─► Daily Report Pagi (Telegram)       │
+                           └──────────────────────────────────────────────┘
 ```
 
-### Pipeline steps
+### The 6 components
 
-| Step | Script | Purpose |
-|------|--------|---------|
-| 1. Ingest | `ingest.py` | Log into Telegram (Telethon session), iterate configured forum topics, download newest daily + summary files by **filename pattern**, dedupe with `state.json` |
-| 2. Run report | `run_report.py` | Invoke **your existing script** with the downloaded files; no file-dialog popups |
-| 3. Extract | `extract_summary.py` | Read targeted cells (column mapping) from the updated workbook → `summary.json` |
-| 4. Caption | `caption.py` | Deterministically format the JSON into caption blocks. AI may rephrase, but **numbers come from the file only** |
-| 5. Render | `render_tables.py` | Open workbook in Excel (xlwings), set each sheet's print area, export to PDF, rasterize to PNG (PyMuPDF + Pillow) |
-| 6. Publish | `send_group.py` | Post opening line + 4× (table image + caption) to the target group |
-| — | `publish.py` | Orchestrate the whole pipeline (step ordering, temp dirs, exit codes) |
-| — | `daily_run.py` | Cron entry point (prints short status; exit code for alerting) |
+| Step | Script | What it does |
+|------|--------|--------------|
+| 1. Ingest | `ingest.py` | Connects with **Telethon**, watches configured forum **topics**, classifies each file by name (`ih_dst_*` = daily, `ih_daily_summary_*` = summary; `sumbagut/teng/sel` → region), and downloads the newest ones to `incoming/`. Dedupes via `state.json`. |
+| 2. Run report | `run_report.py` | Invokes the user's **existing** Excel processing script (`daily.py`) in a non-interactive `--auto` mode so no file-picker popups appear. The original processing logic is **never rewritten** — only wrapped. |
+| 3. Extract | `extract_summary.py` | Reads `Daily Report A1.xlsx` and produces `summary.json`. This is the **single source of truth** the caption reads, so the AI never invents numbers. |
+| 4. Caption | `caption.py` | Formats the JSON into the analyst's exact 4-block caption template (region summary + Top-level + 🔻 Bottom-3 MoM / WoW per sheet). |
+| 5. Render | `render_tables.py` | Opens the workbook in **Excel via xlwings**, sets each sheet's exact table print-area, exports to PDF, and rasterises to PNG with **PyMuPDF + Pillow**. Because output comes from Excel itself, images match the workbook's real colors/borders/fonts — not a matplotlib re-draw. |
+| 6. Publish | `send_group.py` | Posts the opening line, then **4 images each with its own caption** (1:1 with the 4 sheets) back to the configured Telegram group. |
+
+An orchestrator, `publish.py`, chains these into one command, and a cron job
+(`daily_run.py`) schedules the whole thing daily.
 
 ---
 
-## 📁 Project layout
+## 🗂 Project layout
 
 ```
 daily-report-agent/
-├── README.md
-├── LICENSE
-├── requirements.txt
-├── .env.example            # copy to .env, fill API keys
-├── config.example.yaml     # copy to config.yaml, fill values
-├── telegram_client.py      # shared Telethon helpers
-├── ingest.py               # download files from forum topics
-├── run_report.py           # call user's processing script in auto mode
-├── extract_summary.py      # workbook → summary.json
-├── caption.py              # summary.json → caption blocks
-├── render_tables.py        # sheets → Excel-native PNG images
-├── send_group.py           # post to Telegram group
-├── publish.py              # full-pipeline orchestrator
-├── daily_run.py            # cron entry point
-├── demos/                  # add your OWN sample outputs here (see below)
-├── incoming/               # downloaded .xlsx (gitignored)
-├── out/                    # generated images (gitignored)
-└── state.json              # dedupe state (gitignored)
+├── config.yaml            # paths, Telegram topics, send target, report script
+├── .env                   # TELEGRAM_API_ID / TELEGRAM_API_HASH / session (git-ignored)
+├── telegram_client.py     # shared Telethon helpers (credentials, session, chat resolve)
+├── ingest.py              # download newest daily/summary files from forum topics
+├── run_report.py          # orchestrate the user's daily.py in --auto mode
+├── extract_summary.py     # workbook → summary.json (structured, no hallucination)
+├── caption.py             # summary.json → 4 caption blocks
+├── render_tables.py       # sheet ranges → Excel-native PNG images
+├── send_group.py          # post opening + image/caption pairs to Telegram
+├── publish.py             # run the full pipeline, in order
+├── daily_run.py           # cron entrypoint (short status output)
+├── incoming/              # downloaded source .xlsx
+├── out/                   # rendered images + final outputs
+├── state.json             # last processed message id (dedupe)
+└── summary.json           # extracted numbers (caption input)
 ```
-
-> **Demos:** put your own example output (sample `summary.json`, a rendered table PNG, a
-> caption text) in `demos/`. This keeps the repo useful as a template without including
-> any private data.
 
 ---
 
-## 🚀 Getting started
+## 🧠 Why the numbers are trustworthy
 
-### Prerequisites
-- **Python 3.10+** (tested on 3.11)
-- **Windows** (for Excel automation). Non-Windows works for Telegram-only parts.
-- **MS Excel** (any recent version) if you use the Excel-native renderer.
-- A **Telegram account** (the bot-less approach uses your own account via
-  [Telethon](https://docs.telethon.dev/)). Get API credentials from
-  [my.telegram.org → API development tools](https://my.telegram.org/).
+The AI captioning model **never sees raw, free-form prompt text about the numbers**.
+Instead:
 
-### Install
+1. `extract_summary.py` reads exact cell values from the workbook (columns B / Q / S / U / V
+   = name, H-1, WoW, PS MtD, MoM).
+2. Those exact values are stored in `summary.json`.
+3. `caption.py` renders that JSON into the caption **deterministically** (formatting only).
 
-```bash
-git clone <your-repo-url>
-cd daily-report-agent
-python -m venv .venv
-source .venv/bin/activate        # or .venv\Scripts\activate on Windows
-pip install -r requirements.txt
+The model is only responsible for the caption wording/format — the figures are hard-baked
+from the file. This eliminates hallucinated numbers entirely.
 
-# On Windows (Excel automation)
-pip install xlwings pywin32
+---
+
+## 🖼 Deliverable format (matches the analyst's manual template)
+
+**Opening line**
+```
+Dear abang kakak berikut update sales Performance H-1
+<DD-MM-YYYY>
 ```
 
-### Configure
+**Then 4 images, each with its own caption**, one per workbook sheet:
 
-```bash
-cp .env.example .env             # fill in TELEGRAM_API_ID / TELEGRAM_API_HASH
-cp config.example.yaml config.yaml
-# edit config.yaml — set your channel, topic IDs, filenames config, paths, send target
+| Sheet | Caption title | Content |
+|-------|---------------|---------|
+| A1 | **PS Performance Update** | Region rows (AREA 1 / SBU / SBT / SBS) + 🔻 Bottom-3 MoM & WoW (branch level) |
+| SBU | **SUMBAGUT** | 🔻 Bottom-3 MoM & WoW (WOK level) |
+| SBT | **SUMBAGTENG** | 🔻 Bottom-3 MoM & WoW (WOK level) |
+| SBS | **SUMBAGSEL** | 🔻 Bottom-3 MoM & WoW (WOK level) |
+
+Row format: `Name ➖ H-1 PS | WoW% | PS MtD Aug | MoM%`
+(e.g. `AREA 1 ➖ 1,412 | +18.4% | 21,530 | -6.2%`)
+
+---
+
+## 📦 Tech stack
+
+- **Python 3.11**
+- **Telethon** — Telegram client (downloads + posts as the user account)
+- **openpyxl** — workbook reading (extraction)
+- **xlwings + Office Excel** — opens Excel to update the report and export native sheet images
+- **PyMuPDF (fitz)** + **Pillow** — PDF → PNG rasterisation & whitespace cropping
+- **PyYAML** — config
+- **Hermes Agent cron** — scheduled daily execution (no-agent script job)
+
+---
+
+## 🚀 Quick start
+
+**1. Provide Telegram credentials** in `.env`
+```
+TELEGRAM_API_ID=your_api_id
+TELEGRAM_API_HASH=your_api_hash
+TELEGRAM_SESSION=hesti_report
 ```
 
-### Login (one time)
+**2. Configure** `config.yaml` — topics, report script path, workbook path, send target.
 
+**3. Log in once** (creates a reusable session)
 ```bash
 python login.py
-# Follow the prompts (phone + code). This creates a reusable session file.
 ```
 
-### Run
-
+**4. Run the full pipeline**
 ```bash
-python publish.py                 # full pipeline
-python publish.py --skip ingest   # reuse already-downloaded files
-python publish.py --dry           # build everything except send
+python publish.py
 ```
 
-### Schedule
-
-Example daily at 08:30 (cron):
-```cron
-30 8 * * * cd /path/to/daily-report-agent && .venv/bin/python daily_run.py
+**5. Schedule it** (Hermes cron) — every day at 08:30
 ```
-On Windows you'd use Task Scheduler (or any scheduler you prefer).
+30 8 * * *
+```
 
 ---
 
-## 🧠 How it avoids hallucinated numbers
+## 🔒 Notes & trade-offs
 
-1. The caption **never** takes free-form data. It reads **exact cell coordinates**
-   (configurable via column mapping) into a nested `summary.json`.
-2. `caption.py` formats that JSON deterministically into the template (region totals,
-   worst-3 MoM / WoW, etc.). The AI is only free to reword/title the blocks — the
-   numbers are hard-coded into the message.
+- **Runs on the user's machine** because it drives local Excel — the PC must be on at
+  schedule time.
+- **daily.py logic is untouched** — it's invoked through a wrapper `--auto` mode; original
+  processing stays 100% the user's.
+- **Excel-native images** require MS Office installed (uses xlwings / Excel PDF-export).
+- **Secrets** (`api_id`/`api_hash`, session file) are kept out of version control via `.gitignore`.
 
 ---
 
-## 📄 License
+## 📌 Status
 
-MIT License — see [LICENSE](LICENSE).
-
-## 🙏 Acknowledgements
-
-- [Telethon](https://github.com/LonamiWebs/telethon) — Telegram client
-- [openpyxl](https://openpyxl.readthedocs.io/) — Excel reading
-- [xlwings](https://github.com/xlwings/xlwings) — Excel automation
-- [PyMuPDF](https://github.com/pymupdf/PyMuPDF) — PDF rasterization
-- [Pillow](https://python-pillow.org/) — image processing
+- ✅ Full pipeline working end-to-end, verified with real data
+- ✅ Delivered to a test Telegram group ("Daily Report Pagi")
+- ✅ Scheduled daily at 08:30 (Asia/Jakarta)
+- 🔜 Extensible: add an AI analyst / insights layer, web dashboard, or multiple recipients
+  on the stable base.

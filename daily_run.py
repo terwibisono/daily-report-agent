@@ -19,7 +19,7 @@ PY = sys.executable
 def main():
     print("Running Daily Report pipeline...", flush=True)
     # Full run: ingest (download newest files) + report + extract + render + publish.
-    # publish sends to config telegram.send_to (currently the test group).
+    # publish sends to config telegram.send_to (currently "Daily Report Pagi").
     r = subprocess.run([PY, str(ROOT / "publish.py")], cwd=str(ROOT))
     if r.returncode != 0:
         print(f"\nFAILED (exit {r.returncode}) — report was NOT posted.", flush=True)

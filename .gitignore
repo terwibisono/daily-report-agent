@@ -2,6 +2,7 @@
 .env
 *.session
 *tmp*.png
+render_emf.py
 
 # runtime data
 summary.json
@@ -15,6 +16,19 @@ __pycache__/
 
 # generated output
 out/
-incoming/
 logs/
+
+# backups
 backups/
+# 8 Des 2026: runtime lokal VPS
+venv/
+incoming/
+out_*/
+work/
+snapshot_diawal/
+targets_*/
+summary*.json
+.last_sent.json
+captions*.txt
+*.bak
+config.yaml

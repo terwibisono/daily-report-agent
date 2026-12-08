@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Daily Report Agent — ingest from the configured Telegram FORUM by topic.
+Daily Report Agent — ingest from the Hesti Scheduler Reporting FORUM by topic.
 
-Source structure (example — replace with your real topics):
-  Topic 'Regional' → regional daily ({prefix}{region}*) + summary ({summary_prefix}{region}*)
-  Topic 'National' → national daily ({prefix}_) + summary ({summary_prefix}_)
+Source structure (confirmed):
+  Topic 'Area 1'   (id 11576) → regional daily (ih_dst_sumbag*) + summary (ih_daily_summary_sumbag*)
+  Topic 'IH Daily' (id 8678)  → national daily (ih_dst_) + summary (ih_daily_summary_)
 
 Usage:
   python ingest.py list
@@ -14,7 +14,7 @@ Usage:
   python ingest.py download --date 2026-08-19   # explicit date
   python ingest.py download --all               # every matching .xlsx found
 """
-import argparse, asyncio, json, os, sys
+import argparse, asyncio, json, os, re, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -34,36 +34,17 @@ PG = CFG.get("paths", {})
 INCOMING = Path(PG.get("incoming", ROOT / "incoming"))
 STATE = Path(PG.get("state", ROOT / "state.json"))
 TG = CFG.get("telegram", {})
-CHANNEL = TG.get("channel", "Your Telegram Group")
+CHANNEL = TG.get("channel", "Hesti Scheduler Reporting")
 TOPICS = TG.get("topics", [])
 
-# Data-driven filename mapping. Real deployments put these in config.yaml under
-# `telegram.filename:` (see config.example.yaml). The defaults here are the
-# pattern used when no config dict is provided. `classify()` maps a filename to
-# (region, kind) so the same code works for any company's naming convention.
-REGION_KEYWORDS = {
-    "south": "R1",   # filename contains '<south>'  -> region 'R1'
-    "north": "R2",   # filename contains '<north>'  -> region 'R2'
-}
-DAILY_PREFIX = "daily"        # '<DAILY_PREFIX>_<region>_<date>.xlsx'
-SUMMARY_PREFIX = "summary"    # '<SUMMARY_PREFIX>_<region>_<date>.xlsx'
-
 def classify(fname):
-    """Map a data-filename to (region, kind).
-
-    Filenames follow: <prefix><region><...>_<date>.xlsx where <region> is a
-    keyword for the region. The keyword → region mapping is intentionally data-
-    driven via REGION_KEYWORDS so company-internal naming is not hard-coded here.
-    """
-    from telethon.tl.types import DocumentAttributeFilename  # noqa: F401
     name = (fname or "").lower()
-    region = "NT"  # national default
-    for kw, reg in REGION_KEYWORDS.items():
-        if kw in name:
-            region = reg
-            break
-    if name.startswith(SUMMARY_PREFIX): kind = "summary"
-    elif name.startswith(DAILY_PREFIX): kind = "daily"
+    if "sumbagut" in name: region = "SBU"
+    elif "sumbagteng" in name: region = "SBT"
+    elif "sumbagsel" in name: region = "SBS"
+    else: region = "NT"
+    if name.startswith("ih_daily_summary"): kind = "summary"
+    elif name.startswith("ih_dst_"): kind = "daily"
     else: kind = None
     return region, kind
 
@@ -72,6 +53,14 @@ def get_fname(doc):
         if isinstance(a, DocumentAttributeFilename):
             return a.file_name
     return getattr(doc, "name", None)
+
+def norm_name(fname):
+    """Hesti 23 Okt 2026: file baru bawa penanda '_adm' (format City Adm).
+
+    Disimpan TANPA '_adm' biar semua konsumer lama (publish.py, d2d_data_rebuild.py
+    yang glob `ih_dst_<region>_<tgl>.xlsx`) jalan apa adanya.
+    """
+    return re.sub(r"_adm(?=_|\.)", "", fname or "", flags=re.I)
 
 async def get_session():
     from telethon import TelegramClient
@@ -108,6 +97,7 @@ async def download_topic(client, chat, topic, date_filter, all_files, seen, down
         fname = get_fname(msg.document)
         if not fname or not fname.lower().endswith(".xlsx"):
             continue
+        fname = norm_name(fname)
         region, kind = classify(fname)
         if kind is None:
             continue
@@ -127,7 +117,19 @@ async def download_topic(client, chat, topic, date_filter, all_files, seen, down
         dest = INCOMING / fname
         p = dest; n = 1
         while p.exists():
+            # file dengan nama sama sudah ada: kalau ukurannya identik = file yang sama
+            # (mis. re-scan topic), skip. Beda ukuran = kemungkinan re-upload koreksi → simpan _n.
+            try:
+                if p.stat().st_size == (msg.document.size or -1):
+                    print(f"  SKIP sudah ada (size sama) {p.name}")
+                    seen.add(msg.id)
+                    p = None
+                    break
+            except OSError:
+                pass
             p = INCOMING / f"{Path(fname).stem}_{n}.xlsx"; n += 1
+        if p is None:
+            continue
         print(f"  DOWNLOAD id={msg.id} {fname} -> {p}")
         try:
             await client.download_media(msg, file=str(p))
@@ -167,6 +169,11 @@ async def main():
         state["seen"] = sorted(seen)
         STATE.write_text(json.dumps(state, indent=2), encoding="utf-8")
         print(f"\nDownloaded {len(downloaded)} new file(s) -> {INCOMING}")
+        # Exit 3 when nothing new: lets cron wrappers skip the rest of the
+        # pipeline (no duplicate publishes for stale data).
+        if len(downloaded) == 0:
+            print("No new files; skipping pipeline.", file=sys.stderr)
+            sys.exit(3)
     finally:
         await client.disconnect()
 

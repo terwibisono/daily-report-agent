@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Daily Report Agent — run the user's existing reporting script in AUTO mode.
+Daily Report Agent — run the user's existing daily.py report step in AUTO mode.
 Finds downloaded summary + daily files in incoming/, builds the CLI args, and
-calls the script's --auto (no popups). Leaves the processing logic 100% as-is;
-this module only wires in the file paths.
+calls daily.py --auto (no popups). Leaves the processing logic 100% as-is in
+daily.py; this module only wires in the file paths.
 
 Usage:
   python run_report.py                        # finds files by region, runs daily.py
@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 import yaml
 from ingest import classify  # reuse ingest's filename classifier (region, kind)
 
-_HAS_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_HAS_DATE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 
 def load_cfg():
     p = ROOT / "config.yaml"
@@ -36,16 +36,31 @@ DEFAULT_WORKDIR = REPORT.get("workdir") or ROOT
 REPORT_XLSX = REPORT.get("report_xlsx")
 
 def find_files(in_dir, kind):
-    """Return {region: Path} for 'daily' or 'summary' files in in_dir."""
+    """Return {region: Path} for 'daily' or 'summary' files in in_dir.
+
+    When multiple dates exist for a region, choose the NEWEST (latest date in
+    the filename), NOT the first alphabetically. This prevents an older file
+    (e.g. 2026-08-19) from being picked over today's (2026-08-20) just because
+    it sorts first.
+    """
     out = {}
     if not in_dir.exists():
         return out
-    for p in sorted(in_dir.iterdir()):
+    import re as _re
+    _has_date = _re.compile(r"(\d{4})-(\d{2})-(\d{2})")
+    def _date_key(p):
+        m = _has_date.search(p.name)
+        if not m:
+            return (0, 0, 0)
+        return tuple(int(x) for x in m.groups())
+    for p in in_dir.iterdir():
         if p.is_file() and p.suffix.lower() in (".xlsx", ".xlsm"):
             region, k = classify(p.name)
             if not k or k != kind:
                 continue
-            out.setdefault(region, p)
+            cur = out.get(region)
+            if cur is None or _date_key(p) > _date_key(cur):
+                out[region] = p
     return out
 
 def main():
@@ -71,9 +86,25 @@ def main():
         m(args.summary, summary_map)
         m(args.prev, prev_map)
     else:
+        from datetime import datetime, timedelta
         daily_map = find_files(INCOMING, "daily")
         summary_map = find_files(INCOMING, "summary")
+        # Auto-detect --prev (file H-7 per region) buat WoW cross-month (tgl 1-7).
+        # daily_openpyxl.py cuma ngisi kolom WoW dari prev_path kalau day<=7,
+        # tanpa ini WoW regional = None semua -> Bottom 3 WoW kosong di caption.
         prev_map = {}
+        for r, p in daily_map.items():
+            m = _HAS_DATE.search(p.name)
+            if not m:
+                continue
+            y, mo, d = (int(x) for x in m.groups())
+            prev_d = (datetime(y, mo, d) - timedelta(days=7)).strftime("%Y-%m-%d")
+            for cand in INCOMING.glob(f"*{prev_d}.xlsx"):
+                pr, k = classify(cand.name)
+                if pr == r and k == "daily":
+                    prev_map[r] = cand
+                    break
+        print("Auto-detected prev files:", {k: str(v) for k, v in prev_map.items()})
         print("Auto-detected daily files:", {k: str(v) for k, v in daily_map.items()})
         print("Auto-detected summary files:", {k: str(v) for k, v in summary_map.items()})
 
